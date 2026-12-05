@@ -1,0 +1,92 @@
+From 98e823f967e9ebff7a8838b6791e1de67c1a7758 Mon Sep 17 00:00:00 2001
+From: nabe2030 <nabe@gridtech.jp>
+Date: Sat, 5 Dec 2026 04:36:52 +0000
+Subject: [PATCH 2/5] serve: pass --layer-split to strata-q4-lite when the
+ config has several GPUs
+
+The .strata start filtered --layer-split out, so a pack ran on the first
+visible card while serve printed "layer split across GPUs". The engine
+takes --layer-split now; serve adds the config's layer_split value
+(auto, or the first layer of each later card) when the config lists
+several GPUs and no --peer-device.
+---
+ terminal/serve/qwen4_kind.py            |  7 +++++++
+ terminal/serve/test_qwen4_kind.py       | 14 ++++++++++++++
+ terminal/strata_control/qwen4_family.py |  5 ++++-
+ terminal/tools/q4s_mock_engine.py       |  1 +
+ 4 files changed, 26 insertions(+), 1 deletion(-)
+
+diff --git a/terminal/serve/qwen4_kind.py b/terminal/serve/qwen4_kind.py
+index fcfc140e2..1263f5f9d 100644
+--- a/terminal/serve/qwen4_kind.py
++++ b/terminal/serve/qwen4_kind.py
+@@ -228,6 +228,13 @@ def strata_engine_args(cfg: dict, exe: str | None = None, *, announce: bool = Tr
+                 out += qwen4_family.mtp_engine_args(mtp, cfg.get(qwen4_family.MTP_MODE_KEY) or "auto")
+             elif announce:
+                 print(f"[strata] Qwen4-35B-A3B: the draft layer file {mtp} is not there, so the model starts without it", flush=True)
++    if qwen4_family.STRATA_LAYER_SPLIT_FLAG not in out:                 # several GPUs in the config: the engine splits the layers across the visible cards (serve set CUDA_VISIBLE_DEVICES in their order)
++        from serve.server_parts.engines import layer_split_of, layer_split_value
++        try:
++            if layer_split_of(cfg):
++                out += [qwen4_family.STRATA_LAYER_SPLIT_FLAG, layer_split_value(cfg)]
++        except (KeyError, TypeError, ValueError):
++            pass                                                        # (serve itself reports a bad "layer_split" before the start)
+     if qwen4_family.VRAM_RESERVE_FLAG not in out:                       # a Windows display card (WDDM): 1536 MB kept free, not the engine's 640 (the display driver pages otherwise); a value of the person's stays
+         device = out[out.index("--device") + 1] if "--device" in out[:-1] else None
+         out += qwen4_family.vram_reserve_args(cfg.get("backend"), device)
+diff --git a/terminal/serve/test_qwen4_kind.py b/terminal/serve/test_qwen4_kind.py
+index bf9f84e37..9eeff5711 100644
+--- a/terminal/serve/test_qwen4_kind.py
++++ b/terminal/serve/test_qwen4_kind.py
+@@ -355,6 +355,20 @@ class StrataServe(unittest.TestCase):
+         for flag in F.ALL_LOOP_FLAGS:
+             self.assertNotIn(flag, off)
+ 
++    def test_several_gpus_become_a_layer_split_of_the_engine(self):
++        one = K.strata_engine_args(self.CFG, None, announce=False)
++        self.assertNotIn("--layer-split", one)                                             # one card: no split
++        two = K.strata_engine_args({**self.CFG, "gpu": [0, 1], "layer_split": "auto"}, None, announce=False)
++        self.assertEqual(two[two.index("--layer-split") + 1], "auto")                      # the visible cards (serve sets CUDA_VISIBLE_DEVICES in their order)
++        self.assertEqual(two.count("--layer-split"), 1)
++        cut = K.strata_engine_args({**self.CFG, "gpu": [0, 1], "layer_split": "22"}, None, announce=False)
++        self.assertEqual(cut[cut.index("--layer-split") + 1], "22")                        # the first layer of the second card, as serve's layer_split_value writes it
++        mine = K.strata_engine_args({**self.CFG, "gpu": [0, 1], "args": [*self.CFG["args"], "--layer-split", "18"]}, None, announce=False)
++        self.assertEqual(mine.count("--layer-split"), 1)                                   # the person's own value stays, not doubled
++        self.assertEqual(mine[mine.index("--layer-split") + 1], "18")
++        peer = K.strata_engine_args({**self.CFG, "gpu": [0, 1], "args": [*self.CFG["args"], "--peer-device", "1"]}, None, announce=False)
++        self.assertNotIn("--layer-split", peer)                                            # the later card put to another use: no split
++
+     def test_the_sidecar_key_becomes_mtp_and_spec_two(self):
+         with tempfile.TemporaryDirectory() as d:
+             mtp = Path(d) / F.MTP_FILE
+diff --git a/terminal/strata_control/qwen4_family.py b/terminal/strata_control/qwen4_family.py
+index 2f0722200..48932e69e 100644
+--- a/terminal/strata_control/qwen4_family.py
++++ b/terminal/strata_control/qwen4_family.py
+@@ -256,7 +256,10 @@ STRATA_LOOP_ALIASES = ("--loop", "--loop-file")  # the engine's own short spelli
+ ALL_LOOP_FLAGS = ENGINE_LOOP_FLAGS + STRATA_LOOP_ALIASES        # every Loop flag of either spelling: stripped together when Loop is off or not ready
+ #: THE flags of `strata-q4-lite --serve` (SHIP, GATE-Q4-SERVE; any other flag exits 2): {flag: values taken}.  Aliases the engine accepts: --native = --model, --max-context = --max-ctx, --gpu = --device.
+ STRATA_SERVE_FLAGS = {"--model": 1, "--native": 1, "--ple-gguf": 1, "--max-ctx": 1, "--max-context": 1, "--device": 1, "--gpu": 1, "--chunk": 1, "--max-tokens": 1, "--eos": 1,
+-                      "--vram-budget": 1, "--vram-reserve": 1, "--embed-host": 1, "--mtp": 1, "--spec": 1, "--loop-adapter": 1, "--loop-passes": 1, "--loop": 1, "--loop-file": 1, "--loop-coda": 1, "--kv": 1}      # the Loop flags: only with a Loop ready for the build (serve strips them otherwise)
++                      "--vram-budget": 1, "--vram-reserve": 1, "--embed-host": 1, "--mtp": 1, "--spec": 1, "--loop-adapter": 1, "--loop-passes": 1, "--loop": 1, "--loop-file": 1, "--loop-coda": 1, "--kv": 1,
++                      "--layer-split": 1, "--devices": 1}      # the Loop flags: only with a Loop ready for the build (serve strips them otherwise); --layer-split / --devices: the layers across the visible GPUs
++#: `strata-q4-lite --layer-split auto|K[,K2...]`: the engine runs the .strata model across the visible GPUs (the first layer of each later card, as serve's layer_split_value writes it)
++STRATA_LAYER_SPLIT_FLAG = "--layer-split"
+ #: `--kv` is in the table for when the host takes it, but passed ONLY when strata_kv_flag_ready() (KV_READY of the "strata" source); before that serve drops it with the usual one line (exit 2 otherwise)
+ STRATA_SERVE_GATED = ("--kv",)
+ #: flags the engine ACCEPTS AND IGNORES (it prints a stderr note): the launcher's and the GGUF build's spellings of options this engine does not have yet.  Serve leaves them out of the start, quietly.
+diff --git a/terminal/tools/q4s_mock_engine.py b/terminal/tools/q4s_mock_engine.py
+index 89efb8cfc..d5b4ddcd3 100644
+--- a/terminal/tools/q4s_mock_engine.py
++++ b/terminal/tools/q4s_mock_engine.py
+@@ -21,6 +21,7 @@ import time
+ #: flag -> number of values (the engine's list: SHIP's GATE-Q4-SERVE).  Anything else exits 2.
+ KNOWN = {"--serve": 0, "--model": 1, "--native": 1, "--ple-gguf": 1, "--max-ctx": 1, "--max-context": 1, "--device": 1, "--gpu": 1, "--chunk": 1, "--max-tokens": 1, "--eos": 1,
+          "--vram-budget": 1, "--vram-reserve": 1, "--embed-host": 1, "--loop-adapter": 1, "--loop-passes": 1, "--loop": 1, "--loop-file": 1, "--mtp": 1, "--spec": 1, "--kv": 1,       # --kv fp16|int8|fp8|k8v4|q4_0 (Q4-KV, merged into int-0226)
++         "--layer-split": 1, "--devices": 1,       # the layers across the visible GPUs
+          "--script": 1, "--record": 1, "--delay": 1}
+ #: accepted and ignored by the real engine (a stderr note)
+ IGNORED_FLAGS = {"--vision": 1, "--loop-coda": 1, "--loop-direct-t1": 0, "--spec-min-p": 1,
+-- 
+2.43.0
+

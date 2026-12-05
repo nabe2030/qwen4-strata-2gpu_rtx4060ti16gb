@@ -1,0 +1,137 @@
+From 05e080cb601eedf14624009a4ceb24adedea441e Mon Sep 17 00:00:00 2001
+From: nabe2030 <nabe@gridtech.jp>
+Date: Sat, 5 Dec 2026 04:50:39 +0000
+Subject: [PATCH 3/5] q4lite split: review fixes
+
+- no logits buffer on a card without the head (243 MiB with the CLI's 256 rows)
+- forward() refuses while a split window still waits for its commit
+- hint_next goes to the card with the PLE layers; the hand-off is queued
+  before the host gathers the next chunk's PLE rows
+- the expert codes are counted for the card's own layers only
+- destroy / release select their own device
+---
+ engine/src/q4lite/q4_engine.cu | 13 +++++++++----
+ engine/src/q4lite/q4_main.cpp  |  3 ++-
+ engine/src/q4lite/q4_model.cu  |  1 +
+ engine/src/q4lite/q4_mtp.cu    |  1 +
+ engine/src/q4lite/q4_tier.cu   |  6 ++++--
+ 5 files changed, 17 insertions(+), 7 deletions(-)
+
+diff --git a/engine/src/q4lite/q4_engine.cu b/engine/src/q4lite/q4_engine.cu
+index e7bce1aa1..433685e5b 100644
+--- a/engine/src/q4lite/q4_engine.cu
++++ b/engine/src/q4lite/q4_engine.cu
+@@ -193,7 +193,8 @@ bool Q4Engine::init(GpuModel& model, const EngineOptions& o, strata::kernels::Pl
+               dalloc(&I.xr, M * D, "xr", err) && dalloc(&I.rlog, M * c.n_exp, "rlog", err) && dalloc(&I.rw, M * c.top_k, "rw", err) && dalloc(&I.ridx, M * c.top_k, "ridx", err) &&
+               dalloc(&I.sh_a, M * c.I_shared, "sh_a", err) && dalloc(&I.sh_y, M * D, "sh_y", err) && dalloc(&I.sg, M, "sg", err) &&
+               dalloc(&I.gu, M * c.top_k * 2 * c.I_moe, "gu", err) && dalloc(&I.act, M * c.top_k * c.I_moe, "act", err) && dalloc(&I.ye, M * c.top_k * D, "ye", err) &&
+-              dalloc(&I.lg, static_cast<size_t>(opt.logits_rows) * c.V, "logits", err) && dalloc(&I.xlast, static_cast<size_t>(opt.logits_rows) * D, "xlast", err) &&
++              dalloc(&I.lg, static_cast<size_t>(model.head.p ? opt.logits_rows : 1) * c.V, "logits", err) &&   // (a card of a layer split without the head: no logits)
++              dalloc(&I.xlast, static_cast<size_t>(model.head.p ? opt.logits_rows : 1) * D, "xlast", err) &&
+               dalloc(&I.rot, M * HD, "rot", err) && dalloc(&I.trot, M * c.hc_rank, "trot", err) && dalloc(&I.shr, M * c.I_shared, "shr", err);
+     if (!ok) return false;
+     if (model.h_embed) {
+@@ -258,6 +259,7 @@ bool Q4Engine::init(GpuModel& model, const EngineOptions& o, strata::kernels::Pl
+ void Q4Engine::destroy() {
+     if (!p_) return;
+     Impl& I = *p_;
++    if (m_) cudaSetDevice(opt.device);   // (a layer split: the buffers of this card)
+     for (cudaGraphExec_t g : I.gexec) if (g) cudaGraphExecDestroy(g);
+     I.gexec.clear();
+     for (int n = 0; n < 17; ++n) {
+@@ -354,8 +356,9 @@ void Q4Engine::reset() {
+ 
+ void Q4Engine::hint_next(const int* ids, int n) {
+     if (!p_) return;
+-    if (ids && n > 0) p_->hint.assign(ids, ids + n);
++    if (ids && n > 0 && p_->has_ple) p_->hint.assign(ids, ids + n);   // (only the card with the PLE layers gathers rows)
+     else p_->hint.clear();
++    if (next_) next_->hint_next(ids, n);
+ }
+ 
+ std::string Q4Engine::profile_report(bool reset) {
+@@ -388,6 +391,7 @@ bool Q4Engine::forward(const int* ids, int N, int n_logits, std::vector<float>*
+     Impl& I = *p_;
+     const Q4Cfg& c = m_->cfg;
+     if (!I.sticky_err.empty()) { err = I.sticky_err; I.sticky_err.clear(); return false; }
++    if (I.commit_pending && !I.win_req) { err = "forward: the last speculative window was not finished (spec_finish)"; return false; }
+     if (!cu_ok(cudaSetDevice(opt.device), "cudaSetDevice", err)) return false;
+     // layer split: this card runs the layers [lb, le); the first card embeds, the last one runs the final mixer and the head
+     const int lb = m_->layer_begin, le = m_->layer_end;
+@@ -788,6 +792,7 @@ bool Q4Engine::forward(const int* ids, int N, int n_logits, std::vector<float>*
+             if (!run_layer(il)) return false;
+     }
+     if (last_card) f_final(s);
++    else if (!hand_out()) return false;   // layer split: the streams go out before the host gathers the next chunk's PLE rows
+     if (I.ple && I.has_ple && !I.hint.empty() && !opt.profile) {
+         // the whole chunk is queued: gather the PLE rows of the next chunk (host hash + table reads) while the GPU works
+         const int n2 = static_cast<int>(I.hint.size());
+@@ -803,8 +808,8 @@ bool Q4Engine::forward(const int* ids, int N, int n_logits, std::vector<float>*
+         }
+         I.hint.clear();
+     }
+-    if (!last_card) {   // layer split: the rest of the layers and the head on the next card
+-        if (!hand_out() || !next_->forward(ids, N, n_logits, logits, err, argmax_out)) return false;
++    if (!last_card) {   // layer split: the rest of the layers and the head on the next card (the hand-off is queued above)
++        if (!next_->forward(ids, N, n_logits, logits, err, argmax_out)) return false;
+     } else {
+         capture(c.n_layers, "mixer_out", I.x, D);
+         sec("hc_final");
+diff --git a/engine/src/q4lite/q4_main.cpp b/engine/src/q4lite/q4_main.cpp
+index f287218a1..5bc38d02b 100644
+--- a/engine/src/q4lite/q4_main.cpp
++++ b/engine/src/q4lite/q4_main.cpp
+@@ -12,7 +12,8 @@
+ //   --prompts FILE --gen N [--mtp ...]  one comma-separated id list per line: plain greedy, then (with --mtp) speculative, compared, with tok/s and the acceptance per step
+ // Options: --kv fp16|int8|fp8|k8v4|q4_0 (fp16) --max-tokens N (256) --max-ctx N (8192) --device N --top K (256) --capture-dir DIR --version
+ //          --layer-split auto|K[,K2...] [--devices 0,1]   the layers across GPUs: the first card runs layers 0..K-1 and embeds, the last one runs the rest, the head and
+-//                                                          the MTP drafter (auto: the cut that loads the cards evenly; --devices: the cards, first to last, default all visible)
++//                                                          the MTP drafter (auto: the cut that loads the cards evenly; --devices: the cards, first to last, default all visible).
++//                                                          On a split --vram-budget is per card and the elastic tier is off (the experts that do not fit a card go to pinned RAM).
+ #include "strata/ling32/ling32_json.hpp"
+ #include "strata/q4lite/q4_file.hpp"
+ 
+diff --git a/engine/src/q4lite/q4_model.cu b/engine/src/q4lite/q4_model.cu
+index 7ad52da9a..7bbfe361b 100644
+--- a/engine/src/q4lite/q4_model.cu
++++ b/engine/src/q4lite/q4_model.cu
+@@ -307,6 +307,7 @@ bool GpuModel::build_packed_s8(uint64_t keep_free, std::string& err) {
+ }
+ 
+ void GpuModel::release() {
++    if (arena_ || sec4_ || !packed_bufs_.empty()) cudaSetDevice(device_);   // (a layer split: this card's buffers)
+     for (void* p : packed_bufs_) cudaFree(p);
+     packed_bufs_.clear();
+     packed_bytes = 0;
+diff --git a/engine/src/q4lite/q4_mtp.cu b/engine/src/q4lite/q4_mtp.cu
+index afc89a2d3..c3b0d97d6 100644
+--- a/engine/src/q4lite/q4_mtp.cu
++++ b/engine/src/q4lite/q4_mtp.cu
+@@ -343,6 +343,7 @@ bool Q4Mtp::init(const GpuModel& target, const EngineOptions& eo, cudaStream_t s
+ void Q4Mtp::destroy() {
+     if (!p_) return;
+     Impl& I = *p_;
++    if (I.arena) cudaSetDevice(I.device);   // a layer split: the drafter's card
+     cudaDeviceSynchronize();
+     if (I.have_gw) { gpu::grouped_free(I.gw); I.have_gw = false; }
+     for (cudaGraphExec_t& g : I.gstep) if (g) { cudaGraphExecDestroy(g); g = nullptr; }
+diff --git a/engine/src/q4lite/q4_tier.cu b/engine/src/q4lite/q4_tier.cu
+index 0473aed45..cc7aef86d 100644
+--- a/engine/src/q4lite/q4_tier.cu
++++ b/engine/src/q4lite/q4_tier.cu
+@@ -65,8 +65,10 @@ bool GpuModel::load_experts(const Q4File& f, const ExpertPlan& plan, std::string
+             file_off[k] = en.body_offset;
+             file_total += en.body_bytes;
+             if (owns(il)) total += en.body_bytes;
+-            min_code = std::min({min_code, d.gu_code, d.dn_code});
+-            has_code[d.gu_code & 15] = has_code[d.dn_code & 15] = true;
++            if (owns(il)) {   // a layer split: only the codes this card's kernels will read
++                min_code = std::min({min_code, d.gu_code, d.dn_code});
++                has_code[d.gu_code & 15] = has_code[d.dn_code & 15] = true;
++            }
+         }
+     if (file_total != f.section_bytes(4)) { err = "expert bytes do not add up to Section 4"; return false; }
+     auto mine = [&](uint32_t k) { return owns(static_cast<int>(k / static_cast<uint32_t>(cfg.n_exp))); };
+-- 
+2.43.0
+

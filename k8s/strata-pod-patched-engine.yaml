@@ -1,0 +1,41 @@
+# Example: the official Strata 0.2.27 image with the patched strata-q4-lite (patches/) for the packs on two GPUs.
+# Same settings as k8s/strata-pod.yaml, with these mounts:
+#   /eng    the strata-q4-lite binary built as in patches/README.md (read-only)
+#   /work   a working folder holding the patched terminal/ folder of the branch (the server code that passes
+#           --layer-split), the run config and the logs
+# Node name and paths are placeholders. Start the server with the commands in patches/README.md, section 3.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: strata-q4lite-split
+  namespace: default
+spec:
+  nodeSelector: {kubernetes.io/hostname: <your-gpu-node>}
+  tolerations:
+    - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 120
+  containers:
+    - name: strata
+      image: ghcr.io/niko1221/strata:0.2.27-cuda13   # we used sha256:4a887b3c4c39554aa92cea5318de58a15acd87a6743bdb59e5d4733d072ccf34
+      command: ["sleep", "infinity"]
+      env:
+        - {name: CUDA_DEVICE_ORDER, value: PCI_BUS_ID}
+      securityContext:
+        capabilities: {add: ["IPC_LOCK"]}
+      ports:
+        - {containerPort: 8095, hostPort: 8095, name: api}
+      resources:
+        limits: {nvidia.com/gpu: 2}
+      volumeMounts:
+        - {name: packs, mountPath: /packs, readOnly: true}
+        - {name: eng, mountPath: /eng, readOnly: true}
+        - {name: work, mountPath: /work}
+        - {name: shm, mountPath: /dev/shm}
+        - {name: ram, mountPath: /ram}
+  volumes:
+    - {name: packs, hostPath: {path: <host folder with the .strata packs, MTP.strata and the tokenizer folder>, type: Directory}}
+    - {name: eng, hostPath: {path: <host folder with the built strata-q4-lite>, type: Directory}}
+    - {name: work, hostPath: {path: <host folder with terminal/ from the patched source, the run config and logs>, type: Directory}}
+    - {name: shm, emptyDir: {medium: Memory, sizeLimit: 16Gi}}
+    - {name: ram, emptyDir: {medium: Memory, sizeLimit: 30Gi}}   # copy Qwen4-35B-A3B-PLE-Q8_0.gguf (21.76 GB) here before starting

@@ -1,0 +1,31 @@
+From 2b97384f99de97a98e5eecf0552fa02924880f74 Mon Sep 17 00:00:00 2001
+From: nabe2030 <nabe@gridtech.jp>
+Date: Sat, 5 Dec 2026 06:40:03 +0000
+Subject: [PATCH 4/5] q4lite split: finish the queued window commit before
+ reset
+
+An earlier card commits its last window at spec_finish, queued on the
+engine's non-blocking stream; reset() then reset the mixers on the legacy
+stream, which does not order against it, so the commit could land after
+the reset (the next prompt's output differed). Sync the stream first.
+---
+ engine/src/q4lite/q4_engine.cu | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/engine/src/q4lite/q4_engine.cu b/engine/src/q4lite/q4_engine.cu
+index 433685e5b..95b993dd4 100644
+--- a/engine/src/q4lite/q4_engine.cu
++++ b/engine/src/q4lite/q4_engine.cu
+@@ -341,6 +341,9 @@ void Q4Engine::set_graphs(bool on) { if (p_) p_->graphs = on && p_->graphs; if (
+ void Q4Engine::reset() {
+     Impl& I = *p_;
+     if (m_) cudaSetDevice(opt.device);
++    // a layer split queues an earlier card's window commit at spec_finish (on this card's non-blocking stream): it must be done before the mixers reset their
++    // state (they work on the legacy stream, which does not order against it)
++    if (I.s) cudaStreamSynchronize(I.s);
+     pos_ = 0;
+     I.commit_pending = false;
+     I.spec_open = false;
+-- 
+2.43.0
+

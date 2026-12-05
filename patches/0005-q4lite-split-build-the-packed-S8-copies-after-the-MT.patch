@@ -1,0 +1,52 @@
+From 844e22ab85571a5ee4f72a7dcf09d7526b77d8ec Mon Sep 17 00:00:00 2001
+From: nabe2030 <nabe@gridtech.jp>
+Date: Sat, 5 Dec 2026 08:20:22 +0000
+Subject: [PATCH 5/5] q4lite split: build the packed S8 copies after the MTP
+ drafter
+
+On a split the cards often hold all their experts, so the packed copies
+get built - before the drafter, which then took the reserve the prompt
+workspaces need: a 31K-token prompt failed the GDN chunk workspace on the
+last card (1.8 MiB free) and the engine hung in exit(). On a split the
+copies are now built after the drafter, only over the reserve. The
+single-card path is unchanged.
+---
+ engine/src/q4lite/q4_main.cpp | 15 +++++++++++++--
+ 1 file changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/engine/src/q4lite/q4_main.cpp b/engine/src/q4lite/q4_main.cpp
+index 5bc38d02b..99298252b 100644
+--- a/engine/src/q4lite/q4_main.cpp
++++ b/engine/src/q4lite/q4_main.cpp
+@@ -467,8 +467,9 @@ int main(int argc, char** argv) {
+                         split ? (" CUDA" + std::to_string(dk) + " layers " + std::to_string(mk.layer_begin) + "-" + std::to_string(mk.layer_end - 1)).c_str() : "",
+                         mk.experts_vram, mk.expert_vram_bytes / 1073741824.0, mk.experts_host, mk.expert_host_bytes / 1073741824.0, how.c_str(), freeb / 1073741824.0);
+             if (split) std::printf("experts CUDA%d: %.1f%% of this card's %d layers' experts on the card\n", dk, 100.0 * mk.experts_vram / std::max(1, nl * mk.cfg.n_exp), nl);
+-            if (!std::getenv("STRATA_Q4_NO_PACK") && mk.experts_host == 0 && !mk.build_packed_s8(reserve, err)) { std::fprintf(stderr, "pack: %s\n", err.c_str()); return 1; }
+-            std::printf("%s, packed S8 copies %.2f GiB%s\n", mk.report().c_str(), mk.packed_bytes / 1073741824.0, mk.h_embed ? ", embed_tokens on the host" : "");
++            // a layer split: the packed copies are built after the MTP drafter (below), so that they never eat the reserve it and the prompt workspaces need
++            if (!split && !std::getenv("STRATA_Q4_NO_PACK") && mk.experts_host == 0 && !mk.build_packed_s8(reserve, err)) { std::fprintf(stderr, "pack: %s\n", err.c_str()); return 1; }
++            if (!split) std::printf("%s, packed S8 copies %.2f GiB%s\n", mk.report().c_str(), mk.packed_bytes / 1073741824.0, mk.h_embed ? ", embed_tokens on the host" : "");
+         }
+         cudaSetDevice(o.device);
+     }
+@@ -501,6 +502,16 @@ int main(int argc, char** argv) {
+         if (o.mtp_screen && !mtp.load_screen(f, err)) { std::fprintf(stderr, "MTP screen: %s\n", err.c_str()); return 1; }
+         std::printf("%s\n", mtp.report().c_str());
+     }
++    if (split) {   // the packed S8 copies of each card whose experts all fit, from what is left over the reserve once the drafter is loaded
++        const uint64_t reserve = o.vram_reserve_mb * (1ull << 20);
++        for (size_t k = 0; k < devs.size(); ++k) {
++            GpuModel& mk = k == 0 ? model : *xmodels[k - 1];
++            cudaSetDevice(devs[k]);
++            if (!std::getenv("STRATA_Q4_NO_PACK") && mk.experts_host == 0 && !mk.build_packed_s8(reserve, err)) { std::fprintf(stderr, "pack (CUDA%d): %s\n", devs[k], err.c_str()); return 1; }
++            std::printf("CUDA%d %s, packed S8 copies %.2f GiB%s\n", devs[k], mk.report().c_str(), mk.packed_bytes / 1073741824.0, mk.h_embed ? ", embed_tokens on the host" : "");
++        }
++        cudaSetDevice(o.device);
++    }
+     if (o.serve) {
+         ServeCfg sc;
+         sc.max_ctx = o.max_ctx;
+-- 
+2.43.0
+

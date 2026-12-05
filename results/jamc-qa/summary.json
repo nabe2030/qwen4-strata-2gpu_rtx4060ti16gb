@@ -1,0 +1,330 @@
+{
+ "dataset": "sbintuitions/JamC-QA v1.0, test split (2,309 questions)",
+ "settings": {
+  "shots": 3,
+  "shots_from": "first 3 questions of the dev split",
+  "temperature": 0,
+  "max_tokens": 8,
+  "thinking": "off",
+  "concurrency": 1,
+  "scoring": "the first character 0-3 in the answer is the chosen option (none: parse failure)"
+ },
+ "configurations": {
+  "ultra-2gpu-split": {
+   "label": "Ultra, 2 GPUs (layer split)",
+   "n": 2309,
+   "correct": 1265,
+   "accuracy_pct": 54.79,
+   "parse_failures": 0,
+   "finish_length": 0,
+   "chosen_position_counts": [
+    881,
+    517,
+    437,
+    474
+   ],
+   "gold_position_counts": [
+    578,
+    574,
+    579,
+    578
+   ],
+   "by_category": {
+    "culture": {
+     "n": 640,
+     "correct": 362,
+     "accuracy": 56.56
+    },
+    "custom": {
+     "n": 200,
+     "correct": 122,
+     "accuracy": 61.0
+    },
+    "regional_identity": {
+     "n": 397,
+     "correct": 181,
+     "accuracy": 45.59
+    },
+    "geography": {
+     "n": 272,
+     "correct": 124,
+     "accuracy": 45.59
+    },
+    "history": {
+     "n": 343,
+     "correct": 205,
+     "accuracy": 59.77
+    },
+    "government": {
+     "n": 110,
+     "correct": 69,
+     "accuracy": 62.73
+    },
+    "law": {
+     "n": 299,
+     "correct": 173,
+     "accuracy": 57.86
+    },
+    "healthcare": {
+     "n": 48,
+     "correct": 29,
+     "accuracy": 60.42
+    }
+   }
+  },
+  "balanced-2gpu-split": {
+   "label": "Balanced, 2 GPUs (layer split)",
+   "n": 2309,
+   "correct": 1245,
+   "accuracy_pct": 53.92,
+   "parse_failures": 2,
+   "finish_length": 2,
+   "chosen_position_counts": [
+    922,
+    494,
+    418,
+    473
+   ],
+   "gold_position_counts": [
+    578,
+    574,
+    579,
+    578
+   ],
+   "by_category": {
+    "culture": {
+     "n": 640,
+     "correct": 363,
+     "accuracy": 56.72
+    },
+    "custom": {
+     "n": 200,
+     "correct": 115,
+     "accuracy": 57.5
+    },
+    "regional_identity": {
+     "n": 397,
+     "correct": 179,
+     "accuracy": 45.09
+    },
+    "geography": {
+     "n": 272,
+     "correct": 121,
+     "accuracy": 44.49
+    },
+    "history": {
+     "n": 343,
+     "correct": 205,
+     "accuracy": 59.77
+    },
+    "government": {
+     "n": 110,
+     "correct": 65,
+     "accuracy": 59.09
+    },
+    "law": {
+     "n": 299,
+     "correct": 171,
+     "accuracy": 57.19
+    },
+    "healthcare": {
+     "n": 48,
+     "correct": 26,
+     "accuracy": 54.17
+    }
+   }
+  },
+  "gguf-2gpu": {
+   "label": "GGUF UD-Q4_K_XL, 2 GPUs",
+   "n": 2309,
+   "correct": 1239,
+   "accuracy_pct": 53.66,
+   "parse_failures": 0,
+   "finish_length": 1,
+   "chosen_position_counts": [
+    907,
+    516,
+    424,
+    462
+   ],
+   "gold_position_counts": [
+    578,
+    574,
+    579,
+    578
+   ],
+   "by_category": {
+    "culture": {
+     "n": 640,
+     "correct": 346,
+     "accuracy": 54.06
+    },
+    "custom": {
+     "n": 200,
+     "correct": 120,
+     "accuracy": 60.0
+    },
+    "regional_identity": {
+     "n": 397,
+     "correct": 180,
+     "accuracy": 45.34
+    },
+    "geography": {
+     "n": 272,
+     "correct": 124,
+     "accuracy": 45.59
+    },
+    "history": {
+     "n": 343,
+     "correct": 202,
+     "accuracy": 58.89
+    },
+    "government": {
+     "n": 110,
+     "correct": 67,
+     "accuracy": 60.91
+    },
+    "law": {
+     "n": 299,
+     "correct": 172,
+     "accuracy": 57.53
+    },
+    "healthcare": {
+     "n": 48,
+     "correct": 28,
+     "accuracy": 58.33
+    }
+   }
+  },
+  "compact-1gpu": {
+   "label": "Compact, 1 GPU",
+   "n": 2309,
+   "correct": 1154,
+   "accuracy_pct": 49.98,
+   "parse_failures": 0,
+   "finish_length": 1,
+   "chosen_position_counts": [
+    782,
+    522,
+    528,
+    477
+   ],
+   "gold_position_counts": [
+    578,
+    574,
+    579,
+    578
+   ],
+   "by_category": {
+    "culture": {
+     "n": 640,
+     "correct": 337,
+     "accuracy": 52.66
+    },
+    "custom": {
+     "n": 200,
+     "correct": 114,
+     "accuracy": 57.0
+    },
+    "regional_identity": {
+     "n": 397,
+     "correct": 173,
+     "accuracy": 43.58
+    },
+    "geography": {
+     "n": 272,
+     "correct": 103,
+     "accuracy": 37.87
+    },
+    "history": {
+     "n": 343,
+     "correct": 182,
+     "accuracy": 53.06
+    },
+    "government": {
+     "n": 110,
+     "correct": 67,
+     "accuracy": 60.91
+    },
+    "law": {
+     "n": 299,
+     "correct": 151,
+     "accuracy": 50.5
+    },
+    "healthcare": {
+     "n": 48,
+     "correct": 27,
+     "accuracy": 56.25
+    }
+   }
+  }
+ },
+ "mcnemar_exact_two_sided": [
+  {
+   "a": "ultra-2gpu-split",
+   "b": "compact-1gpu",
+   "both_correct": 930,
+   "both_wrong": 820,
+   "only_a_correct": 335,
+   "only_b_correct": 224,
+   "difference_points": 4.81,
+   "same_choice_pct": 65.14,
+   "p": 3.0558765015510953e-06
+  },
+  {
+   "a": "balanced-2gpu-split",
+   "b": "compact-1gpu",
+   "both_correct": 929,
+   "both_wrong": 839,
+   "only_a_correct": 316,
+   "only_b_correct": 225,
+   "difference_points": 3.94,
+   "same_choice_pct": 64.14,
+   "p": 0.00010539910587341934
+  },
+  {
+   "a": "gguf-2gpu",
+   "b": "compact-1gpu",
+   "both_correct": 915,
+   "both_wrong": 831,
+   "only_a_correct": 324,
+   "only_b_correct": 239,
+   "difference_points": 3.68,
+   "same_choice_pct": 63.75,
+   "p": 0.0003907255376584341
+  },
+  {
+   "a": "ultra-2gpu-split",
+   "b": "balanced-2gpu-split",
+   "both_correct": 1147,
+   "both_wrong": 946,
+   "only_a_correct": 118,
+   "only_b_correct": 98,
+   "difference_points": 0.87,
+   "same_choice_pct": 86.14,
+   "p": 0.1959698446542185
+  },
+  {
+   "a": "ultra-2gpu-split",
+   "b": "gguf-2gpu",
+   "both_correct": 1148,
+   "both_wrong": 953,
+   "only_a_correct": 117,
+   "only_b_correct": 91,
+   "difference_points": 1.13,
+   "same_choice_pct": 86.23,
+   "p": 0.08277018974536471
+  },
+  {
+   "a": "balanced-2gpu-split",
+   "b": "gguf-2gpu",
+   "both_correct": 1125,
+   "both_wrong": 950,
+   "only_a_correct": 120,
+   "only_b_correct": 114,
+   "difference_points": 0.26,
+   "same_choice_pct": 84.76,
+   "p": 0.7438527889286554
+  }
+ ]
+}

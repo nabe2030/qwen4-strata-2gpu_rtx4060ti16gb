@@ -1,0 +1,43 @@
+# Example: Strata 0.2.27 (official image) in a Kubernetes GPU pod with two GPUs.
+# The settings follow the pod used for the measurements in this repository; node name, paths and port are placeholders.
+# Settings and the reasons for them: docs/kubernetes-gpu-pod.md
+#
+# The container only sleeps. Start Strata inside it, for example:
+#   kubectl exec -it strata -- strata launch --family qwen4-35b-a3b --model ud-q4_k_xl \
+#     --model-path /models/UD-Q4_K_XL --gpu 0,1 --mtp on --context 32k --effort off \
+#     --access lan --no-api-key --port 8095 --data-dir /data
+# For the patched engine, see k8s/strata-pod-patched-engine.yaml and patches/README.md.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: strata
+  namespace: default
+spec:
+  nodeSelector: {kubernetes.io/hostname: <your-gpu-node>}
+  tolerations:                              # only if your GPU nodes carry this taint
+    - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 120
+  containers:
+    - name: strata
+      image: ghcr.io/niko1221/strata:0.2.27-cuda13   # we used sha256:4a887b3c4c39554aa92cea5318de58a15acd87a6743bdb59e5d4733d072ccf34
+      command: ["sleep", "infinity"]
+      env:
+        - {name: CUDA_DEVICE_ORDER, value: PCI_BUS_ID}
+      securityContext:
+        capabilities: {add: ["IPC_LOCK"]}   # lifts the inherited memlock limit; takes effect only when the container runs as root
+      ports:
+        - {containerPort: 8095, hostPort: 8095, name: api}   # or use a Service
+      resources:
+        limits: {nvidia.com/gpu: 2}         # no memory or CPU limits: Strata plans with the host's RAM
+      volumeMounts:
+        - {name: models, mountPath: /models}
+        - {name: data, mountPath: /data}
+        - {name: shm, mountPath: /dev/shm}
+        - {name: ram, mountPath: /ram}
+  volumes:
+    # Keep model files off the filesystem that holds the container images: the kubelet evicts pods when it drops below 15 % free.
+    - {name: models, hostPath: {path: <host folder with the model files>, type: Directory}}
+    - {name: data, hostPath: {path: <host folder for Strata's data directory>, type: Directory}}
+    - {name: shm, emptyDir: {medium: Memory, sizeLimit: 16Gi}}   # the pod default is 64 MB
+    - {name: ram, emptyDir: {medium: Memory, sizeLimit: 40Gi}}   # RAM-backed folder for the PLE table of the packs (read with O_DIRECT)
