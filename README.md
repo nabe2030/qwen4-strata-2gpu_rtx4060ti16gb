@@ -15,6 +15,10 @@ Japanese article: [Qiita](https://qiita.com/nabe2030/items/a62cd9f34dfd9b356f4b)
 
 ![Speed at concurrency 1 and JamC-QA accuracy](figs/fig1_summary.png)
 
+## Upstream debugging: MTP on two GPUs
+
+On two RTX 4060 Ti 16 GB cards, the Qwen4 UD-Q4_K_XL GGUF build loaded the MTP draft layer with `STRATA_MTP_KEEP` unset and accepted 129 of 178 draft tokens. The reporter of Strata #7893 credited this run and savic-labs’ three-GPU test with helping rule out layer splitting itself as the cause of a missing draft layer. On the reporter’s two RTX 3090s, updating Strata Terminal from 0.2.26 to 0.2.28 restored MTP with the same configuration and engine (0.1.74). The specific change responsible was not isolated. [Our two-GPU log](https://github.com/Niko1221/Strata/issues/7893#issuecomment-7434121786) · [Reporter’s follow-up and measurements](https://github.com/Niko1221/Strata/issues/7893#issuecomment-7439227027)
+
 ## Results
 
 | Configuration | GPUs | Engine | tok/s, 1 user | tok/s, 8 concurrent | JamC-QA |
